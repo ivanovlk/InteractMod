@@ -34,6 +34,7 @@ local CMD_QUERY_NEAREST        = 300
 local CMD_QUERY_STACK          = 301
 local CMD_INTERACT_INDEX       = 302
 local CMD_QUERY_SPARKLES       = 303
+local CMD_QUERY_MINIMAP_MARKS  = 304
 local CMD_FOCUS_SET            = 400
 local CMD_FOCUS_CLEAR          = 401
 local CMD_FOCUS_TARGET         = 402
@@ -129,6 +130,7 @@ local DEFAULT_CONFIG = {
    autoSellGrey     = false,
    autoRepair       = false,
    showMinimap      = true,
+   showMinimapMarks = true,
    minimapAngle     = 220,
    enableFocus      = true,
    lockFocus        = false,
@@ -155,6 +157,7 @@ local DEFAULT_CONFIG = {
    sparkleTrees     = true,
    sparkleChests    = true,
    sparkleQuests    = true,
+   sparkleInteractableOnly = true,
    sparkleFov       = 90,
 }
 
@@ -807,6 +810,8 @@ local function CreateCheckbox(parent, name, key, labelText, tooltipText, x, y)
    local textObj = getglobal(name .. 'Text')
    if textObj then
       textObj:SetText(labelText)
+      local tw = textObj:GetStringWidth() or 40
+      cb:SetHitRectInsets(0, -(tw + 6), 0, 0)
    end
 
    cb:SetScript('OnClick', function()
@@ -1027,6 +1032,7 @@ local function BuildConfigUI()
    end)
    CreateCheckbox(t2, 'InteractCBAutoSellGrey', 'autoSellGrey', 'Auto-Sell Grey Items', 'Automatically sell poor-quality (grey) items when opening a vendor.', 248, -264)
    CreateCheckbox(t2, 'InteractCBAutoRepair', 'autoRepair', 'Auto-Repair at Merchants', 'Automatically repair all equipment when opening a repair vendor.', 248, -288)
+   CreateCheckbox(t2, 'InteractCBMinimapMarks', 'showMinimapMarks', 'Show Raid Marks on Minimap', 'Display live positions of Skull, Cross, Moon, and other Raid-Marked targets on the Minimap.', 248, -312)
 
    -- =========================================================================
    -- TAB 3: Prompt & Blacklist
@@ -1047,7 +1053,8 @@ local function BuildConfigUI()
    CreateCheckbox(t3, 'InteractCBSparkleMines',  'sparkleMines',  'Mines',  'Show 3D world sparkles over nearby mining mineral veins.', 318, -156)
    CreateCheckbox(t3, 'InteractCBSparkleTrees',  'sparkleTrees',  'Trees',  'Show 3D world sparkles over nearby choppable trees and lumber nodes.', 388, -156)
    CreateCheckbox(t3, 'InteractCBSparkleChests', 'sparkleChests', 'Chests', 'Show 3D world sparkles over nearby treasure chests and footlockers.', 248, -178)
-   CreateCheckbox(t3, 'InteractCBSparkleQuests', 'sparkleQuests', 'Quests', 'Show 3D world sparkles over nearby active quest objects.', 318, -178)
+   CreateCheckbox(t3, 'InteractCBSparkleQuests', 'sparkleQuests', 'Quests', 'Show 3D world sparkles over nearby quest objects.', 318, -178)
+   CreateCheckbox(t3, 'InteractCBSparkleUsable', 'sparkleInteractableOnly', 'Usable Only', 'Only sparkle herbs/mines you have the profession for, and quest objects for quests you currently have.', 388, -178)
 
    CreateSectionHeader(t3, 'Entry ID Blacklist (NPCs & Objects)', 22, -208)
 
@@ -1580,6 +1587,7 @@ local TOGGLE_COMMAND_MAP = {
    sellgrey        = { key = 'autoSellGrey',       label = 'Auto-Sell Grey Items' },
    autorepair      = { key = 'autoRepair',         label = 'Auto-Repair at Merchants' },
    minimap         = { key = 'showMinimap',      label = 'Show Minimap Button' },
+   minimapmarks    = { key = 'showMinimapMarks', label = 'Show Raid Marks on Minimap' },
 }
 
 local function HandleSlashCommand(msg)
@@ -1754,12 +1762,19 @@ local function HandleSlashCommand(msg)
       elseif sub == 'mines' or sub == 'mine' or sub == 'ore' then
          local val = SetConfigValue('sparkleMines', ParseToggle(flag, InteractDB.config.sparkleMines))
          PrintMsg('Sparkles (Mines): ' .. BoolStr(val))
+      elseif sub == 'trees' or sub == 'tree' then
+         local val = SetConfigValue('sparkleTrees', ParseToggle(flag, InteractDB.config.sparkleTrees))
+         PrintMsg('Sparkles (Trees): ' .. BoolStr(val))
       elseif sub == 'chests' or sub == 'chest' then
          local val = SetConfigValue('sparkleChests', ParseToggle(flag, InteractDB.config.sparkleChests))
          PrintMsg('Sparkles (Chests): ' .. BoolStr(val))
       elseif sub == 'quests' or sub == 'quest' then
          local val = SetConfigValue('sparkleQuests', ParseToggle(flag, InteractDB.config.sparkleQuests))
          PrintMsg('Sparkles (Quest Objects): ' .. BoolStr(val))
+      elseif sub == 'usable' then
+         local val = SetConfigValue('sparkleInteractableOnly', ParseToggle(flag, InteractDB.config.sparkleInteractableOnly))
+         RefreshUI()
+         PrintMsg('Sparkles (Usable / Active Quests Only): ' .. BoolStr(val))
       else
          local val = SetConfigValue('showSparkles', ParseToggle(sub, InteractDB.config.showSparkles))
          RefreshUI()
@@ -2577,6 +2592,116 @@ eventFrame:SetScript('OnEvent', function()
    end
 end)
 
+local MINIMAP_RADIUS_OUTDOORS = { [0] = 233.33, [1] = 200.0, [2] = 166.67, [3] = 133.33, [4] = 100.0, [5] = 66.67 }
+local MINIMAP_RADIUS_INDOORS  = { [0] = 150.0,  [1] = 120.0, [2] = 90.0,   [3] = 60.0,   [4] = 40.0,  [5] = 25.0  }
+local RAID_MARK_NAMES = { 'Star', 'Circle', 'Diamond', 'Triangle', 'Moon', 'Square', 'Cross', 'Skull' }
+local minimapMarkPins = {}
+if Minimap then
+   for i = 1, 8 do
+      local pin = CreateFrame('Frame', 'InteractMinimapMarkPin' .. i, UIParent)
+      pin:SetWidth(10)
+      pin:SetHeight(10)
+      pin:SetFrameStrata(Minimap:GetFrameStrata() or 'BACKGROUND')
+      pin:SetFrameLevel((Minimap:GetFrameLevel() or 2) + 6)
+      pin:EnableMouse(true)
+      local tex = pin:CreateTexture(nil, 'OVERLAY')
+      tex:SetWidth(10)
+      tex:SetHeight(10)
+      tex:SetPoint('CENTER', pin, 'CENTER', 0, 0)
+      tex:SetTexture('Interface\\TargetingFrame\\UI-RaidTargetingIcons')
+      if SetRaidTargetIconTexture then
+         SetRaidTargetIconTexture(tex, i)
+      end
+      pin.tex = tex
+      pin.markIdx = i
+      pin:SetScript('OnEnter', function()
+         GameTooltip:SetOwner(this, 'ANCHOR_LEFT')
+         GameTooltip:SetText(string.format('[%s] %s', RAID_MARK_NAMES[this.markIdx] or 'Mark', this.unitName or 'Unknown'), 1, 0.82, 0)
+         GameTooltip:AddLine(string.format('HP: %d%%  |  %.1f yd', this.hpPct or 0, this.distYd or 0), 1, 1, 1)
+         GameTooltip:Show()
+      end)
+      pin:SetScript('OnLeave', function()
+         GameTooltip:Hide()
+      end)
+      pin:Hide()
+      minimapMarkPins[i] = pin
+   end
+end
+
+local function HideMinimapRaidMarks()
+   for i = 1, 8 do
+      if minimapMarkPins[i] and minimapMarkPins[i]:IsVisible() then
+         minimapMarkPins[i]:Hide()
+      end
+   end
+end
+
+local function UpdateMinimapRaidMarks()
+   if not Minimap or not Minimap:IsVisible() or not InteractDB or not InteractDB.config or not InteractDB.config.showMinimapMarks or type(InteractNearest) ~= 'function' then
+      HideMinimapRaidMarks()
+      return
+   end
+
+   local r1, r2, r3, r4, r5, r6, r7, r8 = InteractNearest(CMD_QUERY_MINIMAP_MARKS)
+   if not r1 then
+      HideMinimapRaidMarks()
+      return
+   end
+
+   local zoom = (Minimap.GetZoom and Minimap:GetZoom()) or 0
+   local indoors = (IsIndoors and IsIndoors()) and true or false
+   local radiusYd = (indoors and MINIMAP_RADIUS_INDOORS[zoom]) or MINIMAP_RADIUS_OUTDOORS[zoom] or 150.0
+   local mapW = Minimap:GetWidth() or 140
+   local mapH = Minimap:GetHeight() or 140
+   local mapRadiusPx = math.min(mapW, mapH) * 0.5 - 5
+   if mapRadiusPx < 10 then mapRadiusPx = 65 end
+   local minScale = (Minimap.GetEffectiveScale and UIParent.GetEffectiveScale)
+      and ((Minimap:GetEffectiveScale() or 1) / (UIParent:GetEffectiveScale() or 1))
+      or 1
+   if minScale <= 0 then minScale = 1 end
+
+   local seen = {}
+   local results = { r1, r2, r3, r4, r5, r6, r7, r8 }
+   for idx = 1, 8 do
+      local entry = results[idx]
+      if entry then
+         local _, _, mStr, dxStr, dyStr, hpStr, uName = string.find(entry, '^(%d+);([^;]+);([^;]+);([^;]+);(.*)$')
+         local m = tonumber(mStr)
+         local dx = tonumber(dxStr)
+         local dy = tonumber(dyStr)
+         local hpPct = tonumber(hpStr) or 0
+         if m and dx and dy and minimapMarkPins[m] then
+            seen[m] = true
+            local pin = minimapMarkPins[m]
+            local px = (-dy / radiusYd) * mapRadiusPx
+            local py = (dx / radiusYd) * mapRadiusPx
+            local len = math.sqrt(px * px + py * py)
+            if len > mapRadiusPx and len > 0 then
+               local s = mapRadiusPx / len
+               px = px * s
+               py = py * s
+            end
+            pin.unitName = uName
+            pin.hpPct = hpPct
+            pin.distYd = math.sqrt(dx * dx + dy * dy)
+            pin:SetScale(minScale)
+            if math.abs(px - (pin.lastPx or 9999)) > 0.5 or math.abs(py - (pin.lastPy or 9999)) > 0.5 then
+               pin.lastPx = px
+               pin.lastPy = py
+               pin:ClearAllPoints()
+               pin:SetPoint('CENTER', Minimap, 'CENTER', px, py)
+            end
+            pin:Show()
+         end
+      end
+   end
+   for i = 1, 8 do
+      if not seen[i] and minimapMarkPins[i] and minimapMarkPins[i]:IsVisible() then
+         minimapMarkPins[i]:Hide()
+      end
+   end
+end
+
 local lastPromptText = nil
 local lastPromptVerb = nil
 local lastStackTexts = {}
@@ -2593,6 +2718,7 @@ eventFrame:SetScript('OnUpdate', function()
    if InteractAddon.UpdateFocusFrame then
       InteractAddon.UpdateFocusFrame()
    end
+   UpdateMinimapRaidMarks()
 
    if not InteractDB or not InteractDB.config or not InteractDB.config.showPrompt then
       if promptFrame:IsVisible() then promptFrame:Hide() end

@@ -23,7 +23,47 @@ local QUEST_STOP_WORDS = {
    where = true, which = true, ['while'] = true, about = true,
    above = true, below = true, under = true, around = true,
    quest = true, complete = true, found = true, place = true,
+   crate = true, crates = true, chest = true, chests = true,
+   barrel = true, barrels = true, basket = true, baskets = true,
+   box = true, boxes = true, table = true, supply = true,
+   supplies = true, water = true, stone = true, stones = true,
+   scroll = true, book = true, books = true, wreckage = true,
+   debris = true, sack = true, satchel = true, pouch = true,
+   locker = true, camp = true, camps = true, tower = true,
 }
+
+local hasHerbalism = false
+local hasMining = false
+local hasLockpicking = false
+local skillCacheDirty = true
+
+local function RefreshSkillCache()
+   skillCacheDirty = false
+   hasHerbalism = false
+   hasMining = false
+   hasLockpicking = false
+   if not GetNumSkillLines or not GetSkillLineInfo then return end
+   local num = GetNumSkillLines() or 0
+   for i = 1, num do
+      local skillName, isHeader = GetSkillLineInfo(i)
+      if skillName and not isHeader then
+         if skillName == 'Herbalism' then
+            hasHerbalism = true
+         elseif skillName == 'Mining' then
+            hasMining = true
+         elseif skillName == 'Lockpicking' then
+            hasLockpicking = true
+         end
+      end
+   end
+end
+
+local skillEventFrame = CreateFrame('Frame')
+skillEventFrame:RegisterEvent('SKILL_LINES_CHANGED')
+skillEventFrame:RegisterEvent('PLAYER_ENTERING_WORLD')
+skillEventFrame:SetScript('OnEvent', function()
+   skillCacheDirty = true
+end)
 
 local questCacheDirty = true
 local questStrings = {}
@@ -60,17 +100,18 @@ local function RebuildQuestSparkleCache()
    end
    local numEntries = GetNumQuestLogEntries() or 0
    for i = 1, numEntries do
-      local title, _, _, _, isHeader = GetQuestLogTitle(i)
-      if title and not isHeader then
-         AddQuestWords(title)
-         if GetNumQuestLeaderBoards and GetQuestLogLeaderBoard then
-            local numObj = GetNumQuestLeaderBoards(i) or 0
+      local title, _, _, _, isHeader, _, isComplete = GetQuestLogTitle(i)
+      if title and not isHeader and not isComplete then
+         local numObj = (GetNumQuestLeaderBoards and GetNumQuestLeaderBoards(i)) or 0
+         if numObj > 0 and GetQuestLogLeaderBoard then
             for j = 1, numObj do
                local objText, _, finished = GetQuestLogLeaderBoard(j, i)
                if objText and not finished then
                   AddQuestWords(objText)
                end
             end
+         else
+            AddQuestWords(title)
          end
       end
    end
@@ -93,16 +134,33 @@ local function IsQuestSparkleMatch(objName)
       end
    end
    if not matched then
+      local words = {}
       local pos = 1
       while true do
          local s, e = string.find(low, '[a-z]+', pos)
          if not s then break end
          local w = string.sub(low, s, e)
-         if string.len(w) >= 5 and not QUEST_STOP_WORDS[w] and questWords[w] then
-            matched = true
-            break
+         if string.len(w) >= 4 and not QUEST_STOP_WORDS[w] then
+            table.insert(words, w)
          end
          pos = e + 1
+      end
+      local wn = table.getn(words)
+      if wn >= 2 then
+         for i = 1, n do
+            local qs = questStrings[i]
+            local hits = 0
+            for k = 1, wn do
+               if string.find(qs, words[k], 1, true) then
+                  hits = hits + 1
+                  if hits >= 2 then
+                     matched = true
+                     break
+                  end
+               end
+            end
+            if matched then break end
+         end
       end
    end
    questMatchCache[objName] = matched
@@ -117,7 +175,9 @@ for i = 1, MAX_SPARKLES do
    sf:SetFrameStrata('BACKGROUND')
 
    local outer = sf:CreateTexture(nil, 'OVERLAY')
-   outer:SetAllPoints(sf)
+   outer:SetWidth(28)
+   outer:SetHeight(28)
+   outer:SetPoint('CENTER', sf, 'CENTER', 0, 0)
    outer:SetTexture('Interface\\Cooldown\\star4')
    outer:SetBlendMode('ADD')
    sf.outer = outer
@@ -200,6 +260,11 @@ sparkleFrame:SetScript('OnUpdate', function()
    end
    local altHeld = (IsAltKeyDown and IsAltKeyDown()) and true or false
 
+   if skillCacheDirty then
+      RefreshSkillCache()
+   end
+   local usableOnly = (cfg.sparkleInteractableOnly ~= false)
+
    local used = 0
    for i = 1, MAX_SPARKLES do
       local nx, ny, tagged = sparkleXs[i], sparkleYs[i], sparkleSs[i]
@@ -207,13 +272,26 @@ sparkleFrame:SetScript('OnUpdate', function()
          local kind = string.sub(tagged, 1, 1)
          local rest = string.sub(tagged, 3)
          local distYd = 15
+         local dynActive = false
          local objName = rest
          local sep = string.find(rest, ':', 1, true)
          if sep then
             local maybeDist = tonumber(string.sub(rest, 1, sep - 1))
             if maybeDist then
                distYd = maybeDist
-               objName = string.sub(rest, sep + 1)
+               local afterDist = string.sub(rest, sep + 1)
+               local sep2 = string.find(afterDist, ':', 1, true)
+               if sep2 then
+                  local maybeDyn = tonumber(string.sub(afterDist, 1, sep2 - 1))
+                  if maybeDyn ~= nil then
+                     dynActive = (maybeDyn == 1)
+                     objName = string.sub(afterDist, sep2 + 1)
+                  else
+                     objName = afterDist
+                  end
+               else
+                  objName = afterDist
+               end
             end
          end
 
@@ -221,26 +299,37 @@ sparkleFrame:SetScript('OnUpdate', function()
          local colorKey = kind
 
          if kind == 'H' then
-            show = cfg.sparkleHerbs and true or false
+            show = (cfg.sparkleHerbs and (not usableOnly or hasHerbalism)) and true or false
          elseif kind == 'M' then
-            show = cfg.sparkleMines and true or false
+            show = (cfg.sparkleMines and (not usableOnly or hasMining)) and true or false
          elseif kind == 'T' then
-            if cfg.sparkleQuests and IsQuestSparkleMatch(objName) then
+            if cfg.sparkleQuests and (dynActive or IsQuestSparkleMatch(objName)) then
                show = true
                colorKey = 'Q'
             elseif cfg.sparkleTrees ~= false then
                show = true
             end
          elseif kind == 'C' then
-            if cfg.sparkleQuests and IsQuestSparkleMatch(objName) then
+            if cfg.sparkleQuests and (dynActive or IsQuestSparkleMatch(objName)) then
                show = true
                colorKey = 'Q'
             elseif cfg.sparkleChests then
-               show = true
+               if usableOnly and not hasLockpicking then
+                  local lowName = string.lower(objName)
+                  if not string.find(lowName, 'lockbox', 1, true) and not string.find(lowName, 'locked', 1, true) then
+                     show = true
+                  end
+               else
+                  show = true
+               end
             end
          elseif kind == 'Q' then
-            if cfg.sparkleQuests and IsQuestSparkleMatch(objName) then
-               show = true
+            if cfg.sparkleQuests then
+               if usableOnly then
+                  show = dynActive or IsQuestSparkleMatch(objName)
+               else
+                  show = true
+               end
                colorKey = 'Q'
             end
          end
@@ -260,8 +349,8 @@ sparkleFrame:SetScript('OnUpdate', function()
             local size = (22 + 8 * pulse) * distScale
             local px = nx * wfW
             local py = ny * wfH
-            sf:SetWidth(size)
-            sf:SetHeight(size)
+            sf.outer:SetWidth(size)
+            sf.outer:SetHeight(size)
             sf.inner:SetWidth(size * 0.55)
             sf.inner:SetHeight(size * 0.55)
             sf.outer:SetVertexColor(col[1], col[2], col[3], 0.88 * pulse * distAlpha)
