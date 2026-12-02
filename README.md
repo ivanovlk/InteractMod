@@ -63,7 +63,8 @@ Highlights important objects directly in the 3D game world so you can spot them 
   - **Mines (Ore Veins):** Icy Cyan
   - **Trees (Lumber / Woodcutting):** Leaf Lime-Green
   - **Chests & Footlockers:** Gold
-  - **Active Quest Objects:** Bright Amber — automatically reads your Quest Log and highlights crates, books, and objects needed for your current quests.
+  - **Active Quest Objects:** Bright Amber — highlights crates, books, and objects needed for your current quests.
+- **Usable Only Filter (Toggleable in Tab 3):** Enabled by default so you only see Herb/Mine sparkles for professions you actually know and Quest sparkles for quests you currently have. Uncheck **Usable Only** anytime if you want to see all nodes or finished quest objects (e.g., when helping a friend).
 - **3D Distance Scaling & Smooth Motion:** Sparkles stay locked smoothly onto 3D objects while moving, scale larger as you get closer, and fade gently at long range.
 - **Node Nameplates (`<Name> (< yd>)`):** Hover your mouse over any sparkle, look directly toward the primary node near the center of your screen, or hold **`Alt`** to display the object's name and distance below the sparkle.
 
@@ -106,6 +107,7 @@ Track up to 9 units simultaneously without changing your current target:
   - **Auto-Dismount:** Automatically dismounts when you press Interact on an NPC, node, or corpse.
   - **Interact-to-Mount:** Mounts up when pressing Interact out of combat with no target in range.
   - **Auto-Sell Grey Items & Auto-Repair:** Automatically sells poor-quality (grey) junk and repairs all gear when visiting a merchant.
+  - **Raid Marks on Minimap:** Displays live **Skull**, **Cross**, **Moon**, and other raid-marked target icons directly on your Minimap (hover any icon to see the target's name, HP%, and distance).
 - **Target Blacklist (Tab 3 — `Prompt & BL`):**
   - Permanently ignore specific annoying NPCs or world objects by clicking **Blacklist Current Prompt** (or pressing its keybind).
 
@@ -120,7 +122,8 @@ Track up to 9 units simultaneously without changing your current target:
 | `/interact status` | Show current settings summary in chat |
 | `/interact profile <name>` | Switch to a profile (`questing`, `raid`, `gathering`, `city`, or custom) |
 | `/interact bltarget` | Add the current prompt target to your blacklist |
-| `/interact sparkles [on\|off]` | Toggle 3D world sparkles on or off |
+| `/interact sparkles [on\|off\|usable]` | Toggle 3D world sparkles (or the Usable Only filter) on or off |
+| `/interact minimapmarks [on\|off]` | Toggle Raid-Marked target icons on the Minimap |
 | `/interact reset` | Reset all settings and blacklist to defaults |
 
 ### Focus Commands (Slots `1`–`9`)
